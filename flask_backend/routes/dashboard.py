@@ -49,24 +49,29 @@ def get_dashboard_stats():
         active_sources = Source.query.filter_by(is_active=True).count()
         
         # OSINT statistics
-        total_osint_searches = OSINTResult.query.count()
-        recent_osint_searches = OSINTResult.query.filter(
+        total_osint_searches = db.session.query(OSINTResult).count()
+        recent_osint_searches = db.session.query(OSINTResult).filter(
             OSINTResult.created_at >= start_date
         ).count()
         
         # Content by source
         content_by_source = db.session.query(
-            Source.name,
+            Source.source_name,
             func.count(Content.id)
-        ).join(Content).group_by(Source.name).all()
+        ).join(Content).group_by(Source.source_name).all()
         
+        risk_dist_dict = {}
+        for risk, count in risk_distribution:
+            key = risk.value if hasattr(risk, 'value') else (str(risk) if risk else 'Unknown')
+            risk_dist_dict[key] = risk_dist_dict.get(key, 0) + count
+
         return jsonify({
             'status': 'success',
             'data': {
                 'content': {
                     'total': total_content,
                     'recent': recent_content,
-                    'risk_distribution': dict(risk_distribution)
+                    'risk_distribution': risk_dist_dict
                 },
                 'sources': {
                     'total': total_sources,
@@ -76,7 +81,7 @@ def get_dashboard_stats():
                     'total_searches': total_osint_searches,
                     'recent_searches': recent_osint_searches
                 },
-                'content_by_source': dict(content_by_source),
+                'content_by_source': {(name or 'Unknown'): count for name, count in content_by_source},
                 'date_range': {
                     'start': start_date.isoformat(),
                     'end': end_date.isoformat(),
@@ -184,7 +189,14 @@ def get_trends():
             'status': 'success',
             'data': {
                 'daily_content': [{'date': str(date), 'count': count} for date, count in daily_content],
-                'risk_trends': [{'date': str(date), 'risk_level': risk, 'count': count} for date, risk, count in risk_trends]
+                'risk_trends': [
+                    {
+                        'date': str(date),
+                        'risk_level': risk.value if hasattr(risk, 'value') else (str(risk) if risk else 'Unknown'),
+                        'count': count
+                    }
+                    for date, risk, count in risk_trends
+                ]
             }
         }), 200
     except Exception as e:

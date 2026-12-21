@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
@@ -8,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { apiClient } from '@/lib/api'
-import { AlertTriangle, Loader2, CheckCircle2, Eye, EyeOff, Chrome as GoogleIcon } from 'lucide-react'
+import { AlertTriangle, Loader2, CheckCircle2, Eye, EyeOff, Chrome as GoogleIcon, ArrowLeft } from 'lucide-react'
 import { Logo } from '@/components/logo'
 import {
   AlertDialog,
@@ -28,6 +29,7 @@ export default function LoginPage() {
   const [username, setUsername] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
+  const [guestLoading, setGuestLoading] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'error'>('connected')
@@ -35,7 +37,7 @@ export default function LoginPage() {
   const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false)
   const [isSignUp, setIsSignUp] = useState(false)
   
-  const { signIn, signUp, user, systemUser, loading: authLoading } = useAuth()
+  const { signIn, signUp, signInAsGuest, user, systemUser, isGuest, loading: authLoading } = useAuth()
   const router = useRouter()
 
   // Redirect if already logged in
@@ -48,16 +50,16 @@ export default function LoginPage() {
     
     if (!authLoading && user) {
       console.log('🔐 LoginPage: User already logged in, redirecting...')
-      // Redirect based on user role
-      if (systemUser?.role === 'Admin') {
+      // Redirect based on user role (guests always land on /dashboard)
+      if (!isGuest && systemUser?.role === 'Admin') {
         console.log('🔐 Admin user already logged in, redirecting to admin dashboard')
         router.push('/admin')
       } else {
-        console.log('🔐 Non-admin user already logged in, redirecting to dashboard')
+        console.log('🔐 Non-admin or guest user already logged in, redirecting to dashboard')
         router.push('/dashboard')
       }
     }
-  }, [user, systemUser, authLoading, router])
+  }, [user, systemUser, isGuest, authLoading, router])
 
   const confirmAnd = async (action: () => Promise<void>) => {
     await action()
@@ -181,6 +183,23 @@ export default function LoginPage() {
   }
 
 
+  const handleGuestLogin = async () => {
+    setGuestLoading(true)
+    setError('')
+    try {
+      const result = await signInAsGuest()
+      if (result.error) {
+        setError(result.error.message || 'Could not start guest mode')
+      } else {
+        setTimeout(() => router.push('/dashboard'), 100)
+      }
+    } catch (err: any) {
+      setError(err.message || 'Could not start guest mode')
+    } finally {
+      setGuestLoading(false)
+    }
+  }
+
   // Form validation
   const canSubmitSignin = backendStatus === 'connected' && isEmailValid(email) && isPasswordValid(password) && !loading
   const canSubmitSignup = backendStatus === 'connected' && isEmailValid(email) && isUsernameValid(username) && isPasswordValid(password) && doPasswordsMatch(password, confirmPassword) && !loading
@@ -270,10 +289,23 @@ export default function LoginPage() {
     <div className="min-h-screen flex flex-col bg-[radial-gradient(1200px_600px_at_50%_-10%,rgba(14,165,233,0.18),transparent),radial-gradient(800px_400px_at_80%_10%,rgba(16,185,129,0.12),transparent)]">
       <section className="relative flex-1">
         <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0nNDAnIGhlaWdodD0nNDAnIHhtbG5zPSdodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2Zyc+PHBhdGggZD0nTTAgMjBoNDBNIDIwIDB2NDBNIDAgMGg0MCcgc3Ryb2tlPSdyZ2JhKDI1NSwyNTUsMjU1LDAuMDUpJyBmaWxsPSdub25lJyBzdHJva2Utd2lkdGg9JzAuNScvPjwvc3ZnPg==')] opacity-40 pointer-events-none" />
-        <div className="container mx-auto px-6 py-12 md:py-16 flex items-center justify-center">
+        <div className="container mx-auto px-6 py-10 md:py-16 flex flex-col items-center justify-center">
+          <div className="w-full max-w-md mb-4">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back to Home
+            </Link>
+          </div>
           <Card className="glassmorphism w-full max-w-md border border-white/10 bg-black/30">
             <CardHeader className="text-center space-y-3">
-              <div className="flex justify-center"><Logo /></div>
+              <div className="flex justify-center">
+                <Link href="/" className="inline-flex hover:opacity-90 transition-opacity" aria-label="Go to home page">
+                  <Logo />
+                </Link>
+              </div>
               <CardTitle className="text-2xl font-bold">
                 {isSignUp ? 'Create Account' : 'Sign in to Narcotics Intelligence'}
               </CardTitle>
@@ -474,6 +506,26 @@ export default function LoginPage() {
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={guestLoading || loading}
+                  onClick={handleGuestLogin}
+                  className="w-full mt-2 border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
+                >
+                  {guestLoading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Starting Guest Mode...
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-4 w-4 mr-2" />
+                      Continue as Guest
+                    </>
+                  )}
+                </Button>
                 
                 {/* Toggle between sign-in and sign-up */}
                 <div className="text-center mt-4">

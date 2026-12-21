@@ -5,7 +5,7 @@ from functools import wraps
 from flask import request, jsonify, current_app
 from flask_jwt_extended import (
     create_access_token, create_refresh_token,
-    jwt_required, get_jwt_identity, verify_jwt_in_request
+    jwt_required, get_jwt_identity, get_jwt, verify_jwt_in_request
 )
 from werkzeug.security import check_password_hash
 from models.user import SystemUser, SystemUserRole
@@ -152,6 +152,35 @@ class Auth:
             print(f"Debug: get_current_user error: {e}")
             return None
 
+# Safe interactive demo POST routes allowed in Guest Mode
+GUEST_ALLOWED_POST_PATHS = {
+    '/api/content-analysis/analyze',
+    '/api/content-analysis/analyze-batch',
+    '/api/scraping/telegram/global-search',
+    '/api/scraping/telegram/inspect-media',
+    '/api/osint/search',
+    '/api/osint/investigate-user',
+}
+
+def _check_guest_readonly():
+    """Block mutating requests when authenticated as a read-only Guest viewer."""
+    try:
+        claims = get_jwt() or {}
+    except Exception:
+        claims = {}
+    is_guest = bool(claims.get('is_guest', False))
+    request.is_guest = is_guest
+    if not is_guest:
+        return None
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return None
+    if request.method == 'POST' and request.path in GUEST_ALLOWED_POST_PATHS:
+        return None
+    return jsonify({
+        'error': 'Guest mode is read-only. Sign in with a full account to modify data.',
+        'guest_restricted': True
+    }), 403
+
 # Decorators
 def require_auth(f):
     """Decorator to require authentication"""
@@ -164,6 +193,10 @@ def require_auth(f):
         
         if not current_user.is_active:
             return jsonify({'error': 'Account is disabled'}), 401
+
+        guest_block = _check_guest_readonly()
+        if guest_block is not None:
+            return guest_block
         
         # Add user to request context
         request.current_user = current_user
@@ -183,6 +216,10 @@ def require_role(required_role):
             
             if not current_user.is_active:
                 return jsonify({'error': 'Account is disabled'}), 401
+
+            guest_block = _check_guest_readonly()
+            if guest_block is not None:
+                return guest_block
             
             # Check role
             if isinstance(required_role, str):

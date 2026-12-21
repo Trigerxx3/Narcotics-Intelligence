@@ -10,6 +10,7 @@ from flask_jwt_extended import (
     create_access_token,
     jwt_required,
     get_jwt_identity,
+    get_jwt,
 )
 
 from extensions import db
@@ -161,12 +162,69 @@ def signin():
                 'id': user.id,
                 'email': user.email,
                 'username': user.username,
-                'role': user.role.value if user.role else 'Analyst'
+                'role': user.role.value if user.role else 'Analyst',
+                'is_guest': False,
             }
         }), 200
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@auth_bp.route('/guest', methods=['POST', 'OPTIONS'])
+def guest_signin():
+    """Issue a read-only Guest Demo JWT so viewers can explore the full platform."""
+    if request.method == 'OPTIONS':
+        return ("", 204)
+
+    try:
+        guest_email = 'guest@cyber.com'
+        guest_user = SystemUser.get_by_email(guest_email)
+
+        if not guest_user:
+            guest_user = SystemUser(
+                email=guest_email,
+                username='guest_viewer',
+                password_hash=generate_password_hash(uuid.uuid4().hex + uuid.uuid4().hex),
+                role=SystemUserRole.ADMIN,
+                is_active=True,
+                created_at=datetime.utcnow()
+            )
+            db.session.add(guest_user)
+            db.session.commit()
+        elif not guest_user.is_active:
+            guest_user.is_active = True
+            db.session.commit()
+
+        guest_user.last_login = datetime.utcnow()
+        db.session.commit()
+
+        token = create_access_token(
+            identity=str(guest_user.id),
+            additional_claims={
+                'email': guest_user.email,
+                'username': guest_user.username,
+                'role': guest_user.role.value if guest_user.role else 'Admin',
+                'is_guest': True,
+            },
+            expires_delta=timedelta(hours=6)
+        )
+
+        return jsonify({
+            'message': 'Guest demo session started (read-only)',
+            'access_token': token,
+            'refresh_token': None,
+            'user': {
+                'id': guest_user.id,
+                'email': guest_user.email,
+                'username': guest_user.username,
+                'role': guest_user.role.value if guest_user.role else 'Admin',
+                'is_guest': True,
+            }
+        }), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': f'Failed to start guest session: {str(e)}'}), 500
 
 
 @auth_bp.route('/google/login', methods=['GET'])
@@ -280,11 +338,13 @@ def profile():
     user = SystemUser.query.get(user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
+    claims = get_jwt() or {}
     return jsonify({'user': {
         'id': user.id,
         'email': user.email,
         'username': user.username,
         'role': user.role.value if user.role else 'Analyst',
+        'is_guest': bool(claims.get('is_guest', False)),
         'last_login': user.last_login.isoformat() if user.last_login else None,
     }}), 200
 

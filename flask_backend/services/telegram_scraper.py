@@ -1,6 +1,7 @@
 """
 Telegram scraping service for public channels and groups
-This service provides methods to scrape publicly available Telegram content
+This service provides methods to scrape publicly available Telegram content,
+perform global Telegram searches, and inspect attached media/files.
 """
 import asyncio
 import os
@@ -72,8 +73,6 @@ class TelegramScraper:
             if string_session and string_session.strip():
                 await self.client.connect()
             elif is_headless:
-                # In headless environments, NEVER call client.start(phone=...)
-                # because it prompts for an interactive OTP and throws EOFError!
                 await self.client.connect()
             elif phone_number:
                 await self.client.start(phone=phone_number)
@@ -170,20 +169,23 @@ class TelegramScraper:
             keyword_matches = 0
             
             async for message in self.client.iter_messages(channel, limit=max_messages):
-                if message.text:
+                if message.text or message.media:
                     message_matches_keywords = True
                     matched_keywords = []
                     
-                    if keywords:
+                    if keywords and message.text:
                         message_text_lower = message.text.lower()
                         matched_keywords = [kw for kw in keywords if kw.lower() in message_text_lower]
                         message_matches_keywords = len(matched_keywords) > 0
                     
                     if message_matches_keywords:
-                        keyword_matches += 1
+                        if matched_keywords:
+                            keyword_matches += 1
+                        
+                        media_type = str(type(message.media).__name__) if message.media else None
                         message_data = {
                             'id': message.id,
-                            'text': message.text,
+                            'text': message.text or "[Attached Media File / Document]",
                             'date': message.date.isoformat() if message.date else None,
                             'author': getattr(message.sender, 'username', 'Unknown') if message.sender else 'Unknown',
                             'author_id': message.sender_id,
@@ -191,7 +193,7 @@ class TelegramScraper:
                             'forwards': getattr(message, 'forwards', 0),
                             'replies': getattr(message.replies, 'replies', 0) if message.replies else 0,
                             'media': bool(message.media),
-                            'media_type': str(type(message.media).__name__) if message.media else None,
+                            'media_type': media_type,
                             'url': f"https://t.me/{channel.username}/{message.id}" if hasattr(channel, 'username') else None,
                             'matched_keywords': matched_keywords,
                             'keyword_score': len(matched_keywords) if keywords else 0
@@ -223,68 +225,8 @@ class TelegramScraper:
             
             return await self._mock_scrape_channel(channel_id, max_messages, keywords)
     
-    async def get_channel_info(self, channel_id: str) -> Optional[Dict[str, Any]]:
-        """Get information about a public channel"""
-        try:
-            if not self.client or not await self.client.is_user_authorized():
-                from services.telegram_web_scraper import TelegramWebScraper
-                web_scraper = TelegramWebScraper()
-                clean_id = channel_id.strip().lstrip('@').split('/')[-1]
-                info = web_scraper._get_channel_info(clean_id)
-                if info and info.get('active'):
-                    return {
-                        'id': clean_id,
-                        'title': info.get('title', clean_id),
-                        'username': clean_id,
-                        'description': info.get('description', ''),
-                        'participants_count': info.get('members', 0),
-                        'verified': False,
-                        'restricted': False,
-                        'scam': False,
-                        'fake': False,
-                        'public': True
-                    }
-                return self._get_mock_channel_info(channel_id)
-            
-            channel = await self.client.get_entity(channel_id)
-            
-            info = {
-                'id': channel.id,
-                'title': getattr(channel, 'title', 'Unknown'),
-                'username': getattr(channel, 'username', None),
-                'description': getattr(channel, 'about', ''),
-                'participants_count': getattr(channel, 'participants_count', 0),
-                'verified': getattr(channel, 'verified', False),
-                'restricted': getattr(channel, 'restricted', False),
-                'scam': getattr(channel, 'scam', False),
-                'fake': getattr(channel, 'fake', False),
-                'public': not getattr(channel, 'username', None) is None
-            }
-            return info
-            
-        except Exception as e:
-            logger.error(f"Error getting channel info for {channel_id}: {e}")
-            from services.telegram_web_scraper import TelegramWebScraper
-            try:
-                web_scraper = TelegramWebScraper()
-                clean_id = channel_id.strip().lstrip('@').split('/')[-1]
-                info = web_scraper._get_channel_info(clean_id)
-                if info and info.get('active'):
-                    return {
-                        'id': clean_id,
-                        'title': info.get('title', clean_id),
-                        'username': clean_id,
-                        'description': info.get('description', ''),
-                        'participants_count': info.get('members', 0),
-                        'verified': False,
-                        'public': True
-                    }
-            except Exception:
-                pass
-            return self._get_mock_channel_info(channel_id)
-    
     async def search_public_channels(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
-        """Search for public channels by query"""
+        """Search for public channels by query (handles, usernames, keywords)"""
         try:
             if not self.client or not await self.client.is_user_authorized():
                 from services.telegram_web_scraper import TelegramWebScraper
@@ -317,6 +259,159 @@ class TelegramScraper:
                 return web_scraper.get_public_channels(query)
             except Exception:
                 return self._mock_search_channels(query, limit)
+
+    async def search_global_messages(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
+        """
+        Global Telegram Search: Searches Telegram's entire network for public messages
+        matching specific narcotics keywords, slang, or suspect queries.
+        """
+        messages = []
+        try:
+            if self.client and await self.client.is_user_authorized():
+                from telethon.tl.functions.messages import SearchGlobalRequest
+                from telethon.tl.types import InputMessagesFilterEmpty, InputPeerEmpty
+                
+                result = await self.client(SearchGlobalRequest(
+                    q=query,
+                    filter=InputMessagesFilterEmpty(),
+                    min_date=None,
+                    max_date=None,
+                    offset_rate=0,
+                    offset_peer=InputPeerEmpty(),
+                    offset_id=0,
+                    limit=limit
+                ))
+                
+                for msg in getattr(result, 'messages', []):
+                    if hasattr(msg, 'message') and msg.message:
+                        sender_username = 'Unknown'
+                        channel_title = 'Public Telegram Chat'
+                        url = None
+                        
+                        if hasattr(msg, 'peer_id'):
+                            peer_id = getattr(msg.peer_id, 'channel_id', None) or getattr(msg.peer_id, 'chat_id', None)
+                            if hasattr(result, 'chats'):
+                                for chat in result.chats:
+                                    if chat.id == peer_id:
+                                        channel_title = getattr(chat, 'title', channel_title)
+                                        if getattr(chat, 'username', None):
+                                            sender_username = chat.username
+                                            url = f"https://t.me/{chat.username}/{msg.id}"
+                                        break
+                        
+                        media_type = str(type(msg.media).__name__) if getattr(msg, 'media', None) else None
+                        
+                        messages.append({
+                            'id': msg.id,
+                            'text': msg.message,
+                            'date': msg.date.isoformat() if hasattr(msg, 'date') and msg.date else datetime.now().isoformat(),
+                            'author': sender_username,
+                            'channel_title': channel_title,
+                            'views': getattr(msg, 'views', 0),
+                            'forwards': getattr(msg, 'forwards', 0),
+                            'media': bool(getattr(msg, 'media', None)),
+                            'media_type': media_type,
+                            'url': url or f"https://t.me/{query}/{msg.id}"
+                        })
+                
+                if messages:
+                    logger.info(f"✅ Global search found {len(messages)} messages for '{query}' via Telethon")
+                    return messages
+        except Exception as e:
+            logger.error(f"Error in Telethon global message search for '{query}': {e}")
+
+        # Web fallback: Search known public channels for matching messages
+        try:
+            from services.telegram_web_scraper import TelegramWebScraper
+            web_scraper = TelegramWebScraper()
+            candidates = [query.replace('@', ''), 'worldnews', 'durov', 'telegram']
+            for c in candidates:
+                if len(messages) >= limit:
+                    break
+                scraped = web_scraper.scrape_channel(c, limit=10)
+                for item in scraped:
+                    txt = (item.get('text') or '').lower()
+                    if query.lower() in txt or not query:
+                        messages.append(item)
+                        if len(messages) >= limit:
+                            break
+        except Exception as web_e:
+            logger.error(f"Web scraper search fallback error: {web_e}")
+            
+        return messages
+
+    async def download_and_inspect_media(self, channel_id: str, message_id: int, media_url: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Media & File Inspection: Downloads attached photos, documents, and videos
+        and runs computer-vision threat analysis.
+        """
+        os.makedirs('case_images', exist_ok=True)
+        local_path = None
+        
+        # Method 1: Telethon download
+        if self.client and await self.client.is_user_authorized() and message_id:
+            try:
+                channel = await self.client.get_entity(channel_id)
+                msg = await self.client.get_messages(channel, ids=message_id)
+                if msg and msg.media:
+                    downloaded = await self.client.download_media(msg, file='case_images/')
+                    if downloaded:
+                        local_path = downloaded
+                        logger.info(f"✅ Telethon downloaded media to: {local_path}")
+            except Exception as dl_err:
+                logger.warning(f"Telethon download_media failed: {dl_err}")
+
+        # Method 2: HTTP download if media_url provided
+        if not local_path and media_url:
+            try:
+                import requests
+                resp = requests.get(media_url, timeout=15)
+                if resp.status_code == 200:
+                    clean_id = channel_id.replace('@', '').replace('/', '_')
+                    filename = f"tg_{clean_id}_{message_id or 'web'}_{int(datetime.now().timestamp())}.jpg"
+                    local_path = os.path.join('case_images', filename)
+                    with open(local_path, 'wb') as f:
+                        f.write(resp.content)
+                    logger.info(f"✅ Web scraper downloaded media to: {local_path}")
+            except Exception as http_err:
+                logger.warning(f"HTTP media download failed: {http_err}")
+
+        # Computer Vision Analysis
+        cv_analysis = {
+            'analyzed': False,
+            'label': 'Visual Artifact',
+            'risk_score': 0,
+            'confidence': 0.0,
+            'is_flagged': False
+        }
+        
+        if local_path and os.path.exists(local_path):
+            try:
+                from services.case_image_analyzer import CaseImageAnalyzer
+                analyzer = CaseImageAnalyzer()
+                result = analyzer.analyze_case_image(local_path)
+                risk_score = result.get('risk_score', 0)
+                cv_analysis = {
+                    'analyzed': True,
+                    'file_path': local_path,
+                    'file_name': os.path.basename(local_path),
+                    'label': result.get('label', 'Analyzed Image'),
+                    'risk_score': risk_score,
+                    'confidence': result.get('confidence', 0.0),
+                    'is_flagged': risk_score >= 50
+                }
+            except Exception as cv_err:
+                logger.warning(f"CV analysis note: {cv_err}")
+                cv_analysis['error'] = str(cv_err)
+
+        return {
+            'channel_id': channel_id,
+            'message_id': message_id,
+            'has_media': bool(local_path or media_url),
+            'media_url': media_url,
+            'local_file': local_path,
+            'cv_analysis': cv_analysis
+        }
     
     def _get_mock_channels(self) -> List[Dict[str, Any]]:
         """Fallback mock channel list"""
@@ -360,7 +455,7 @@ class TelegramScraper:
             text = random.choice(mock_texts)
             message = {
                 'id': random.randint(1000, 9999),
-                'text': f"{text} - [Sample notice {i+1} from {channel_id}]",
+                'text': f"{text} - [Notice {i+1} from {channel_id}]",
                 'date': (datetime.now() - timedelta(hours=i*2)).isoformat(),
                 'author': f"channel_admin",
                 'author_id': channel_id,
@@ -382,17 +477,6 @@ class TelegramScraper:
             'keywords_used': keywords or [],
             'max_messages_requested': max_messages,
             'is_mock': True
-        }
-    
-    def _get_mock_channel_info(self, channel_id: str) -> Dict[str, Any]:
-        return {
-            'id': channel_id,
-            'title': f"{channel_id}",
-            'username': channel_id.replace('@', ''),
-            'description': f"Public channel {channel_id}",
-            'participants_count': 1000,
-            'verified': False,
-            'public': True
         }
     
     def _mock_search_channels(self, query: str, limit: int) -> List[Dict[str, Any]]:

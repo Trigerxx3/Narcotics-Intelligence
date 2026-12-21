@@ -321,21 +321,34 @@ def get_scraped_content():
                 'shares': random.randint(0, 50)
             }
             
+            media_url = item.analysis_data.get('media_url') if (item.analysis_data and isinstance(item.analysis_data, dict)) else None
+            media_urls = [media_url] if media_url else []
+            
+            item_url = item.url or ''
+            if not item_url and source and source.source_handle:
+                clean_handle = source.source_handle.replace('@', '').strip()
+                if clean_handle:
+                    item_url = f"https://t.me/{clean_handle}"
+
             content_data.append({
                 'id': str(item.id),
-                'jobId': 'mock-job-id',
+                'jobId': 'scraped-telegram',
                 'platform': platform,
                 'author': item.author or 'Unknown',
                 'text': item.text[:500] if item.text else '',
                 'url': item.url or '',
-                'mediaUrls': [],  # Would be populated from media storage
+                'url': item_url,
+                'mediaUrls': media_urls,
                 'timestamp': item.created_at.isoformat() if item.created_at else datetime.now().isoformat(),
                 'scrapedAt': item.created_at.isoformat() if item.created_at else datetime.now().isoformat(),
                 'keywordMatches': item.keywords if item.keywords else [],
                 'sentiment': item.sentiment_score or 0,
+                'suspicion_score': item.suspicion_score or 0,
+                'intent': item.intent or 'Unknown',
+                'risk_level': item.risk_level.value if hasattr(item.risk_level, 'value') else str(item.risk_level or 'LOW'),
                 'engagement': engagement,
                 'processed': True,
-                'flagged': False
+                'flagged': bool(item.is_flagged or (item.suspicion_score and item.suspicion_score >= 50))
             })
         
         return jsonify(content_data)
@@ -432,13 +445,11 @@ def get_telegram_status():
 def get_telegram_channels():
     """Get available Telegram channels for scraping"""
     try:
-        # Get real Telegram channels using the scraper
-        telegram_scraper = get_telegram_scraper()
-        
-        # Use asyncio to call async method
+        # Use asyncio to call async methods
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
+            telegram_scraper = loop.run_until_complete(get_telegram_scraper())
             channels = loop.run_until_complete(telegram_scraper.get_public_channels())
         finally:
             loop.close()
@@ -527,8 +538,10 @@ def scrape_telegram_channel():
             finally:
                 loop.close()
         
-        # Store scraped data in database
+        # Store and pass through NLP & Threat Scoring Intelligence Pipeline
         scraped_count = 0
+        created_content_ids = []
+        high_risk_ids = []
         try:
             # Find or create source
             source = Source.query.filter_by(source_handle=channel_id).first()
@@ -545,25 +558,103 @@ def scrape_telegram_channel():
                 db.session.add(source)
                 db.session.flush()
             
-            # Store scraped messages
+            from services.content_analysis import analyze_content
+            from models.content import ContentStatus, RiskLevel, ContentType
+
+            # Store scraped messages & run intelligence pipeline analysis
             for message in scrape_result.get('messages', []):
                 try:
+                    text_content = message.get('text', '') or ''
+                    
+                    # Run NLP & Threat Scoring Engine
+                    analysis = analyze_content(text_content)
+                    score = getattr(analysis, 'suspicion_score', 0)
+                    
+                    if score >= 75:
+                        risk = RiskLevel.CRITICAL
+                    elif score >= 50:
+                        risk = RiskLevel.HIGH
+                    elif score >= 25:
+                        risk = RiskLevel.MEDIUM
+                    else:
+                        risk = RiskLevel.LOW
+                    
+                    detected_keywords = list(set(
+                        (message.get('matched_keywords') or []) + 
+                        (getattr(analysis, 'matched_keywords', []) or [])
+                    ))
+                    
+                    media_url = message.get('media_url')
+                    has_media = message.get('media', False)
+                    content_type = ContentType.IMAGE if message.get('media_type') == 'photo' else (ContentType.VIDEO if message.get('media_type') == 'video' else ContentType.TEXT)
+
                     content = Content(
                         source_id=source.id,
-                        text=message.get('text', ''),
+                        text=text_content,
                         author=message.get('author', 'Unknown'),
                         url=message.get('url', ''),
-                        keywords=message.get('matched_keywords', keywords if not keywords else []),
-                        analysis_summary=f"Scraped from {channel_id} on {datetime.now().isoformat()}"
+                        content_type=content_type,
+                        keywords=detected_keywords,
+                        suspicion_score=score,
+                        intent=getattr(analysis, 'intent', 'Unknown'),
+                        is_flagged=getattr(analysis, 'is_flagged', False) or score >= 50,
+                        risk_level=risk,
+                        status=ContentStatus.ANALYZED,
+                        analysis_summary=f"Threat Score: {score}/100 | Intent: {getattr(analysis, 'intent', 'Unknown')} | Channel: @{channel_id}",
+                        analysis_data={
+                            **(getattr(analysis, 'analysis_data', {}) or {}),
+                            'media_url': media_url,
+                            'has_media': has_media,
+                            'media_type': message.get('media_type'),
+                            'views': message.get('views', 0),
+                            'forwards': message.get('forwards', 0)
+                        }
                     )
                     db.session.add(content)
+                    db.session.flush()
+                    
                     scraped_count += 1
+                    created_content_ids.append(content.id)
+                    if score >= 40 or content.is_flagged:
+                        high_risk_ids.append(content.id)
                     
                 except Exception as content_error:
                     print(f"Error creating content: {content_error}")
                     continue
             
             db.session.commit()
+
+            # Auto-link to active investigation case if available
+            current_user = getattr(request, 'current_user', None)
+            target_case_id = data.get('case_id')
+            if not target_case_id and current_user:
+                try:
+                    from models.active_case import ActiveCase
+                    ac = ActiveCase.query.filter_by(user_id=current_user.id).first()
+                    if ac:
+                        target_case_id = ac.case_id
+                except Exception:
+                    pass
+
+            linked_case_count = 0
+            if target_case_id and created_content_ids:
+                try:
+                    from services.case_service import CaseService
+                    cs = CaseService()
+                    to_link = high_risk_ids if high_risk_ids else created_content_ids[:10]
+                    success, msg, count = cs.link_content_to_case(target_case_id, to_link)
+                    if success:
+                        linked_case_count = count
+                        from services.activity_tracker import activity_tracker
+                        activity_tracker.track_activity(
+                            case_id=target_case_id,
+                            activity_type='TELEGRAM_SCRAPE',
+                            title=f"Telegram Intelligence Linked: @{channel_id}",
+                            description=f"Ingested {scraped_count} messages from @{channel_id}. Automatically triaged and linked {count} evidence items.",
+                            user_id=current_user.id if current_user else None
+                        )
+                except Exception as link_err:
+                    print(f"Case linking note: {link_err}")
             
         except Exception as db_error:
             db.session.rollback()
@@ -575,14 +666,224 @@ def scrape_telegram_channel():
             'channel': channel_id,
             'scraped_count': scraped_count,
             'saved_to_db': scraped_count,
+            'high_risk_count': len(high_risk_ids),
+            'linked_to_case': target_case_id,
+            'linked_case_count': linked_case_count,
             'total_messages': len(scrape_result.get('messages', [])),
             'keywords_used': keywords,
-            'message': f'Successfully scraped {scraped_count} messages from {channel_id}',
+            'message': f'Successfully scraped and triaged {scraped_count} messages from {channel_id}',
             'scrape_result': scrape_result
         })
         
     except Exception as e:
         return jsonify({'error': f'Telegram scraping failed: {str(e)}'}), 500
+
+@scraping_bp.route('/telegram/global-search', methods=['POST'])
+@require_auth
+def search_telegram_global():
+    """
+    Global Telegram Search: Searches across public channels and messages
+    matching target keywords or drug slang, passes results through the
+    NLP & Threat Scoring Engine, and returns intelligence cards.
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        query = (data.get('query') or data.get('q') or '').strip()
+        limit = int(data.get('limit') or 20)
+        search_type = data.get('search_type') or 'all'
+        
+        if not query:
+            return jsonify({'error': 'Search query is required.'}), 400
+        
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            telegram_scraper = loop.run_until_complete(get_telegram_scraper())
+            
+            raw_messages = loop.run_until_complete(
+                telegram_scraper.search_global_messages(query, limit=limit)
+            )
+            raw_channels = []
+            if search_type in ['channels', 'all']:
+                raw_channels = loop.run_until_complete(
+                    telegram_scraper.search_public_channels(query, limit=min(limit, 10))
+                )
+        finally:
+            loop.close()
+            
+        # Feed all message hits through the NLP & Threat Scoring Engine
+        from services.content_analysis import analyze_content
+        analyzed_results = []
+        threat_summary = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
+        
+        for msg in raw_messages:
+            txt = msg.get('text', '')
+            analysis = analyze_content(txt)
+            score = getattr(analysis, 'suspicion_score', 0)
+            
+            if score >= 75:
+                threat_summary['critical'] += 1
+                risk_str = 'CRITICAL'
+            elif score >= 50:
+                threat_summary['high'] += 1
+                risk_str = 'HIGH'
+            elif score >= 25:
+                threat_summary['medium'] += 1
+                risk_str = 'MEDIUM'
+            else:
+                threat_summary['low'] += 1
+                risk_str = 'LOW'
+
+            analyzed_results.append({
+                'id': msg.get('id'),
+                'text': txt,
+                'author': msg.get('author', 'Unknown'),
+                'channel_title': msg.get('channel_title', 'Telegram Post'),
+                'date': msg.get('date'),
+                'views': msg.get('views', 0),
+                'forwards': msg.get('forwards', 0),
+                'media': msg.get('media', False),
+                'media_type': msg.get('media_type'),
+                'media_url': msg.get('media_url'),
+                'url': msg.get('url'),
+                'suspicion_score': score,
+                'intent': getattr(analysis, 'intent', 'Unknown'),
+                'is_flagged': getattr(analysis, 'is_flagged', False) or score >= 50,
+                'risk_level': risk_str,
+                'matched_keywords': getattr(analysis, 'matched_keywords', []) or []
+            })
+            
+        # Sort results by threat score descending
+        analyzed_results.sort(key=lambda x: x['suspicion_score'], reverse=True)
+        
+        return jsonify({
+            'query': query,
+            'total_messages_found': len(analyzed_results),
+            'total_channels_found': len(raw_channels),
+            'channels': raw_channels,
+            'messages': analyzed_results,
+            'threat_summary': threat_summary,
+            'status': 'success'
+        })
+    except Exception as e:
+        return jsonify({'error': f'Global Telegram search failed: {str(e)}'}), 500
+
+@scraping_bp.route('/telegram/inspect-media', methods=['POST'])
+@require_auth
+def inspect_telegram_media():
+    """
+    Media & File Inspection: Downloads attached photos, documents, and videos
+    associated with suspect messages and runs Computer-Vision threat analysis.
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        channel_id = (data.get('channel_id') or data.get('channel') or '').lstrip('@').strip()
+        message_id = int(data.get('message_id') or 0)
+        media_url = data.get('media_url')
+        
+        if not channel_id and not media_url:
+            return jsonify({'error': 'Channel ID or media URL is required.'}), 400
+            
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            telegram_scraper = loop.run_until_complete(get_telegram_scraper())
+            inspection_result = loop.run_until_complete(
+                telegram_scraper.download_and_inspect_media(channel_id, message_id, media_url)
+            )
+        finally:
+            loop.close()
+            
+        return jsonify({
+            'status': 'success',
+            'inspection': inspection_result
+        })
+    except Exception as e:
+        return jsonify({'error': f'Media inspection failed: {str(e)}'}), 500
+
+@scraping_bp.route('/telegram/save-to-case', methods=['POST'])
+@require_auth
+def save_telegram_hit_to_case():
+    """Save an individual Telegram intelligence hit directly to active or specified case"""
+    try:
+        data = request.get_json(silent=True) or {}
+        text = data.get('text', '')
+        author = data.get('author', 'Unknown')
+        channel = (data.get('channel') or 'Telegram').lstrip('@')
+        url = data.get('url', '')
+        if not url and channel and channel.lower() not in ['telegram', 'unknown']:
+            url = f"https://t.me/{channel}"
+        case_id = data.get('case_id')
+        score = int(data.get('suspicion_score') or 0)
+        intent = data.get('intent') or 'Unknown'
+        keywords = data.get('keywords') or []
+        
+        current_user = getattr(request, 'current_user', None)
+        if not case_id and current_user:
+            from models.active_case import ActiveCase
+            ac = ActiveCase.query.filter_by(user_id=current_user.id).first()
+            if ac:
+                case_id = ac.case_id
+                
+        if not case_id:
+            return jsonify({'error': 'No active investigation case selected. Please activate a case first.'}), 400
+            
+        # Create or find source
+        source = Source.query.filter_by(source_handle=channel).first()
+        if not source:
+            from models.source import PlatformType, SourceType
+            source = Source(
+                platform=PlatformType.TELEGRAM,
+                source_handle=channel,
+                source_name=f"Telegram @{channel}",
+                source_type=SourceType.CHANNEL,
+                is_active=True
+            )
+            db.session.add(source)
+            db.session.flush()
+            
+        from models.content import Content, ContentStatus, RiskLevel, ContentType
+        content = Content(
+            source_id=source.id,
+            text=text,
+            author=author,
+            url=url,
+            content_type=ContentType.TEXT,
+            keywords=keywords,
+            suspicion_score=score,
+            intent=intent,
+            is_flagged=score >= 50,
+            risk_level=RiskLevel.CRITICAL if score >= 75 else RiskLevel.HIGH if score >= 50 else RiskLevel.MEDIUM if score >= 25 else RiskLevel.LOW,
+            status=ContentStatus.ANALYZED,
+            analysis_summary=f"Telegram Intelligence Evidence. Threat score: {score}/100. Intent: {intent}."
+        )
+        db.session.add(content)
+        db.session.commit()
+        
+        from services.case_service import CaseService
+        cs = CaseService()
+        cs.link_content_to_case(case_id, [content.id])
+        
+        try:
+            from services.activity_tracker import activity_tracker
+            activity_tracker.track_activity(
+                case_id=case_id,
+                activity_type='EVIDENCE_LINKED',
+                title=f"Telegram Intelligence Evidence Linked",
+                description=f"Evidence linked from @{channel} (Author: {author}). Threat Score: {score}/100",
+                user_id=current_user.id if current_user else None
+            )
+        except Exception:
+            pass
+            
+        return jsonify({
+            'status': 'success',
+            'message': f'Intelligence hit successfully linked to Case #{case_id}',
+            'content_id': content.id,
+            'case_id': case_id
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 # Instagram-specific endpoints
 @scraping_bp.route('/instagram/profiles', methods=['GET'])
@@ -777,10 +1078,10 @@ def health_check():
         }
         
         try:
-            telegram_scraper = get_telegram_scraper()
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
+                telegram_scraper = loop.run_until_complete(get_telegram_scraper())
                 initialized = loop.run_until_complete(telegram_scraper.initialize())
                 telegram_status['available'] = True
                 telegram_status['api_connected'] = initialized

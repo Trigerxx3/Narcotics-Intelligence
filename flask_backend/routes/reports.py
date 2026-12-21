@@ -142,7 +142,10 @@ def preview_case_report(case_id):
             content_items = Content.query.filter(Content.id.in_(content_ids)).all()
         
         # Get OSINT results
-        osint_results = OSINTResult.query.filter_by(case_id=case_id).all()
+        try:
+            osint_results = db.session.query(OSINTResult).filter_by(case_id=case_id).all()
+        except Exception:
+            osint_results = []
         
         # Get platform users (if any)
         platform_users = []  # This would need to be implemented based on your data model
@@ -276,7 +279,7 @@ def preview_active_case_report():
         # Try to get OSINT results with error handling
         try:
             current_app.logger.info("Getting OSINT results...")
-            osint_results = OSINTResult.query.filter_by(case_id=case_id).all()
+            osint_results = db.session.query(OSINTResult).filter_by(case_id=case_id).all()
             osint_count = len(osint_results)
             current_app.logger.info(f"Found {osint_count} OSINT results")
         except Exception as e:

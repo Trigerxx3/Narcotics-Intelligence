@@ -76,7 +76,8 @@ def get_osint_results():
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 10, type=int)
         
-        results_paginated = OSINTResult.query.paginate(
+        results_paginated = db.paginate(
+            db.select(OSINTResult),
             page=page, per_page=per_page, error_out=False
         )
         
@@ -100,7 +101,7 @@ def get_osint_results():
 def get_osint_result(result_id):
     """Get specific OSINT result"""
     try:
-        result = OSINTResult.query.get_or_404(result_id)
+        result = db.get_or_404(OSINTResult, result_id)
         return jsonify({
             'status': 'success',
             'data': result.to_dict()
@@ -124,7 +125,7 @@ def analyze_osint():
             }), 400
         
         result_id = data['result_id']
-        osint_result = OSINTResult.query.get_or_404(result_id)
+        osint_result = db.get_or_404(OSINTResult, result_id)
         
         osint_handler = OSINTHandler()
         analysis = osint_handler.analyze_threats(osint_result.results)

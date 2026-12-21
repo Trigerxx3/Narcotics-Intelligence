@@ -10,6 +10,7 @@ interface SystemUser {
   username: string
   email: string
   role: 'Admin' | 'Analyst'
+  is_guest?: boolean
   last_login: string | null
   created_at: string
   updated_at: string
@@ -19,9 +20,11 @@ interface AuthContextType {
   user: { id: string; email?: string | null } | null
   systemUser: SystemUser | null
   session: { access_token: string | null } | null
+  isGuest: boolean
   loading: boolean
   signUp: (email: string, password: string, username: string, role?: string) => Promise<any>
   signIn: (email: string, password: string) => Promise<any>
+  signInAsGuest: () => Promise<any>
   signOut: () => Promise<void>
   refreshSystemUser: () => Promise<void>
   clearAuthState: () => void
@@ -33,6 +36,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<{ id: string; email?: string | null } | null>(null)
   const [systemUser, setSystemUser] = useState<SystemUser | null>(null)
   const [session, setSession] = useState<{ access_token: string | null } | null>(null)
+  const [isGuest, setIsGuest] = useState<boolean>(false)
   const [loading, setLoading] = useState(true)
 
   const debugSystemUsersTable = async () => {
@@ -118,6 +122,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (systemUserData) {
               setSystemUser(systemUserData)
               setUser({ id: systemUserData?.auth_user_id || 'self', email: systemUserData?.email })
+              const guestFlag = Boolean(systemUserData?.is_guest || (typeof window !== 'undefined' && localStorage.getItem('is_guest') === 'true'))
+              setIsGuest(guestFlag)
               console.log('🔐 AuthContext: Successfully authenticated from stored token')
             } else {
               // Token is invalid, clear everything
@@ -125,6 +131,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setUser(null)
               setSession(null)
               setSystemUser(null)
+              setIsGuest(false)
+              if (typeof window !== 'undefined') localStorage.removeItem('is_guest')
               setTokens(null, null)
             }
           } catch (error) {
@@ -201,6 +209,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Store tokens
       setTokens((data as any)?.access_token || null, (data as any)?.refresh_token || null)
       setSession({ access_token: (data as any)?.access_token || null })
+      setIsGuest(false)
+      if (typeof window !== 'undefined') localStorage.removeItem('is_guest')
       // Provisional user immediately
       setUser({ id: 'self', email })
       toast({ title: 'Signed in', description: 'You are now logged in.' })
@@ -232,12 +242,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const signInAsGuest = async () => {
+    try {
+      const data: any = await apiClient.guestSignIn()
+      setTokens(data?.access_token || null, data?.refresh_token || null)
+      setSession({ access_token: data?.access_token || null })
+      setIsGuest(true)
+      if (typeof window !== 'undefined') localStorage.setItem('is_guest', 'true')
+      const guestUser = data?.user || {
+        id: 'guest',
+        email: 'guest@cyber.com',
+        username: 'guest_viewer',
+        role: 'Admin',
+        is_guest: true,
+      }
+      setUser({ id: String(guestUser.id || 'guest'), email: guestUser.email || 'guest@cyber.com' })
+      setSystemUser({
+        system_user_id: String(guestUser.id || 'guest'),
+        auth_user_id: String(guestUser.id || 'guest'),
+        username: guestUser.username || 'guest_viewer',
+        email: guestUser.email || 'guest@cyber.com',
+        role: guestUser.role || 'Admin',
+        is_guest: true,
+        last_login: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      toast({
+        title: 'Guest Demo Mode Active',
+        description: 'Exploring in read-only mode. You can view dashboards, cases, analysis, and live Telegram search.',
+      })
+      return { data, error: null }
+    } catch (error: any) {
+      console.error('❌ AuthContext: Guest sign in failed:', error)
+      const message = error?.data?.error || error?.message || 'Could not start guest mode'
+      return { data: null, error: { message } }
+    }
+  }
+
   const signOut = async () => {
     console.log('🔐 AuthContext: Signing out user')
     setTokens(null, null)
     setSession(null)
     setUser(null)
     setSystemUser(null)
+    setIsGuest(false)
+    if (typeof window !== 'undefined') localStorage.removeItem('is_guest')
     
     // Show success message
     toast({
@@ -252,6 +302,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(null)
     setUser(null)
     setSystemUser(null)
+    setIsGuest(false)
+    if (typeof window !== 'undefined') localStorage.removeItem('is_guest')
     
     // Show message
     toast({
@@ -265,9 +317,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     user,
     systemUser,
     session,
+    isGuest,
     loading,
     signUp,
     signIn,
+    signInAsGuest,
     signOut,
     refreshSystemUser,
     clearAuthState

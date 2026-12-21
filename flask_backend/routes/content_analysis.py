@@ -504,15 +504,30 @@ def get_analysis_stats():
             Content.status == ContentStatus.ANALYZED
         ).count()
         
+        intent_dist = {}
+        for intent, count in intent_stats:
+            key = intent or 'Unknown'
+            intent_dist[key] = intent_dist.get(key, 0) + count
+
+        platform_dist = {}
+        for platform, count in platform_stats:
+            key = platform.value if platform else 'Unknown'
+            platform_dist[key] = platform_dist.get(key, 0) + count
+
+        risk_dist = {}
+        for risk, count in risk_stats:
+            key = risk.value if risk else 'Unknown'
+            risk_dist[key] = risk_dist.get(key, 0) + count
+
         stats = {
             'total_analyzed': total_content,
             'flagged_content': flagged_content,
             'flag_rate': (flagged_content / total_content * 100) if total_content > 0 else 0,
             'average_suspicion_score': round(avg_score, 2),
             'high_suspicion_content': high_suspicion,
-            'intent_distribution': {intent: count for intent, count in intent_stats},
-            'platform_distribution': {platform.value if platform else 'Unknown': count for platform, count in platform_stats},
-            'risk_distribution': {risk.value if risk else 'Unknown': count for risk, count in risk_stats}
+            'intent_distribution': intent_dist,
+            'platform_distribution': platform_dist,
+            'risk_distribution': risk_dist
         }
         
         return jsonify({

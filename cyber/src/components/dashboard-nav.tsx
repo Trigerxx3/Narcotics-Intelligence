@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { SidebarMenu, SidebarMenuItem, SidebarMenuButton } from "@/components/ui/sidebar";
-import { LayoutDashboard, Search, Users, FileText, Bell, FolderOpen } from 'lucide-react';
+import { LayoutDashboard, Search, Users, FileText, Bell, FolderOpen, Compass } from 'lucide-react';
 
 const navItems = [
     { href: '/dashboard', icon: <LayoutDashboard />, label: 'Dashboard' },
@@ -16,6 +16,12 @@ const navItems = [
 
 export function DashboardNav() {
     const pathname = usePathname();
+
+    const handleStartTour = () => {
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('start-system-tour'));
+        }
+    };
 
     return (
         <SidebarMenu>
@@ -32,6 +38,15 @@ export function DashboardNav() {
                     </SidebarMenuItem>
                 );
             })}
+            <SidebarMenuItem>
+                <SidebarMenuButton
+                    onClick={handleStartTour}
+                    tooltip="System Tour"
+                >
+                    <Compass />
+                    <span>System Tour</span>
+                </SidebarMenuButton>
+            </SidebarMenuItem>
         </SidebarMenu>
     );
 }

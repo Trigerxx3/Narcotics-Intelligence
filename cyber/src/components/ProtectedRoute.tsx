@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, usePathname } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 
 interface ProtectedRouteProps {
@@ -10,8 +10,21 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
-  const { user, systemUser, loading } = useAuth()
+  const { user, systemUser, isGuest, loading } = useAuth()
   const router = useRouter()
+  const pathname = usePathname()
+
+  const hasRoleAccess = () => {
+    if (!requiredRole) return true
+    if (isGuest) {
+      // Guests can view all Analyst pages and the Telegram Scraping Hub, but not Admin Overview/settings
+      if (requiredRole === 'Analyst') return true
+      if (pathname?.startsWith('/admin/scraping')) return true
+      return false
+    }
+    const role = systemUser?.role
+    return role === requiredRole || role === requiredRole.toUpperCase()
+  }
 
   useEffect(() => {
     if (!loading) {
@@ -20,12 +33,12 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
         return
       }
 
-      if (requiredRole && systemUser?.role !== requiredRole && systemUser?.role !== requiredRole.toUpperCase()) {
+      if (!hasRoleAccess()) {
         router.push('/unauthorized')
         return
       }
     }
-  }, [user, systemUser, loading, router, requiredRole])
+  }, [user, systemUser, isGuest, loading, router, requiredRole])
 
   if (loading) {
     return (
@@ -39,7 +52,7 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
     return null
   }
 
-  if (requiredRole && systemUser?.role !== requiredRole && systemUser?.role !== requiredRole.toUpperCase()) {
+  if (!hasRoleAccess()) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-black text-white">
         <div className="text-center">

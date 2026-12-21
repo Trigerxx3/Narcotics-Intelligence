@@ -37,6 +37,10 @@ class ActivityTracker:
             CaseActivity object if created successfully
         """
         try:
+            if case_id is None:
+                self.logger.info("No active case_id provided, skipping case_activities insert")
+                return None
+
             # Check if CaseActivity table exists
             inspector = db.inspect(db.engine)
             if 'case_activities' not in inspector.get_table_names():
@@ -130,6 +134,10 @@ class ActivityTracker:
             CaseActivity object if created successfully
         """
         try:
+            if case_id is None:
+                self.logger.info("No active case_id provided, skipping case_activities insert")
+                return None
+
             # Check if CaseActivity table exists
             inspector = db.inspect(db.engine)
             if 'case_activities' not in inspector.get_table_names():
@@ -228,6 +236,10 @@ class ActivityTracker:
             CaseActivity object if created successfully
         """
         try:
+            if case_id is None:
+                self.logger.info("No active case_id provided, skipping case_activities insert")
+                return None
+
             # Check if CaseActivity table exists
             inspector = db.inspect(db.engine)
             if 'case_activities' not in inspector.get_table_names():
@@ -437,6 +449,46 @@ class ActivityTracker:
         }
         return time_mapping.get(search_type.lower(), 15)
     
+    def track_activity(self, case_id: Optional[int], activity_type: str, title: str,
+                       description: str, user_id: Optional[int] = None) -> Optional[CaseActivity]:
+        """Generic helper to track a case activity (e.g. Telegram scraping or evidence linking)."""
+        try:
+            if case_id is None:
+                return None
+
+            inspector = db.inspect(db.engine)
+            if 'case_activities' not in inspector.get_table_names():
+                return None
+
+            type_map = {
+                'TELEGRAM_SCRAPE': ActivityType.PLATFORM_SCRAPING,
+                'EVIDENCE_LINKED': ActivityType.EVIDENCE,
+            }
+            mapped_type = type_map.get(str(activity_type).upper())
+            if not mapped_type:
+                try:
+                    mapped_type = ActivityType(str(activity_type).lower())
+                except ValueError:
+                    mapped_type = ActivityType.OTHER
+
+            activity = CaseActivity(
+                case_id=case_id,
+                analyst_id=user_id,
+                activity_type=mapped_type,
+                title=title,
+                description=description,
+                status=ActivityStatus.COMPLETED,
+                include_in_report=True,
+                activity_date=datetime.utcnow()
+            )
+            db.session.add(activity)
+            db.session.commit()
+            return activity
+        except Exception as e:
+            self.logger.error(f"Error tracking activity: {e}")
+            db.session.rollback()
+            return None
+
     def _get_default_case_id(self) -> Optional[int]:
         """Get default case ID for activities not linked to specific cases"""
         # Try to find an active case, or return None

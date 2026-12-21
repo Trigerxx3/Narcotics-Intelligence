@@ -71,7 +71,7 @@ def get_admin_stats():
         
         # OSINT Results Stats
         try:
-            total_osint_results = OSINTResult.query.count()
+            total_osint_results = db.session.query(OSINTResult).count()
         except Exception:
             total_osint_results = 0
         

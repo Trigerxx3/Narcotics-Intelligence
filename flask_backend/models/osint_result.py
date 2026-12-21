@@ -26,6 +26,36 @@ class OSINTStatus(enum.Enum):
     CANCELLED = "cancelled"
     PARTIAL = "partial"
 
+class CaseInsensitiveEnum(db.TypeDecorator):
+    """SQLAlchemy type decorator that handles both enum names and values case-insensitively."""
+    impl = db.String(50)
+    cache_ok = True
+
+    def __init__(self, enum_cls, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.enum_cls = enum_cls
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, self.enum_cls):
+            return value.value
+        return str(value).lower()
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, self.enum_cls):
+            return value
+        s = str(value).strip()
+        try:
+            return self.enum_cls(s.lower())
+        except ValueError:
+            try:
+                return self.enum_cls[s.upper()]
+            except KeyError:
+                return next(iter(self.enum_cls))
+
 class OSINTResult(db.Model):
     """OSINTResult model for storing search results and analysis"""
     __tablename__ = 'osint_results'
@@ -39,8 +69,8 @@ class OSINTResult(db.Model):
     
     # Search Information
     query = db.Column(db.String(500), nullable=False, index=True)
-    search_type = db.Column(db.Enum(OSINTSearchType), nullable=False, default=OSINTSearchType.GENERAL)
-    status = db.Column(db.Enum(OSINTStatus), nullable=False, default=OSINTStatus.PENDING)
+    search_type = db.Column(CaseInsensitiveEnum(OSINTSearchType), nullable=False, default=OSINTSearchType.GENERAL)
+    status = db.Column(CaseInsensitiveEnum(OSINTStatus), nullable=False, default=OSINTStatus.PENDING)
     
     # Search Configuration
     search_sources = db.Column(db.JSON)  # List of sources to search

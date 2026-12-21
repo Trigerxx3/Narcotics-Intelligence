@@ -286,6 +286,13 @@ class ApiClient {
       body: JSON.stringify({ email, password })
     })
   }
+
+  async guestSignIn() {
+    return this.request('/api/auth/guest', {
+      method: 'POST',
+      body: JSON.stringify({})
+    })
+  }
   
   // OAuth: start Google login
   getGoogleLoginUrl() {
@@ -449,10 +456,40 @@ class ApiClient {
   }
 
   // Real scraping endpoints
-  async scrapeTelegramChannel(channel: string, limit: number = 10, keywords: string[] = []) {
+  async scrapeTelegramChannel(channel: string, limit: number = 10, keywords: string[] = [], caseId?: number) {
     return this.request('/api/scraping/telegram/scrape', {
       method: 'POST',
-      body: JSON.stringify({ channel, limit, keywords })
+      body: JSON.stringify({ channel, limit, keywords, case_id: caseId })
+    })
+  }
+
+  async searchTelegramGlobal(query: string, limit: number = 20, searchType: string = 'all') {
+    return this.request('/api/scraping/telegram/global-search', {
+      method: 'POST',
+      body: JSON.stringify({ query, limit, search_type: searchType })
+    })
+  }
+
+  async inspectTelegramMedia(channelId: string, messageId?: number, mediaUrl?: string) {
+    return this.request('/api/scraping/telegram/inspect-media', {
+      method: 'POST',
+      body: JSON.stringify({ channel_id: channelId, message_id: messageId, media_url: mediaUrl })
+    })
+  }
+
+  async saveTelegramHitToCase(hitData: {
+    text: string
+    author?: string
+    channel?: string
+    url?: string
+    case_id?: number
+    suspicion_score?: number
+    intent?: string
+    keywords?: string[]
+  }) {
+    return this.request('/api/scraping/telegram/save-to-case', {
+      method: 'POST',
+      body: JSON.stringify(hitData)
     })
   }
 

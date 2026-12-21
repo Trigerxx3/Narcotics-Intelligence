@@ -3,6 +3,8 @@
 import { AuthProvider } from '@/contexts/AuthContext'
 import { ActiveCaseProvider } from '@/contexts/ActiveCaseContext'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
+import { GuestModeBanner } from '@/components/GuestModeBanner'
+import { SystemTour } from '@/components/SystemTour'
 import { useEffect, useState } from 'react'
 
 export function ClientAuthProvider({ children }: { children: React.ReactNode }) {
@@ -26,6 +28,8 @@ export function ClientAuthProvider({ children }: { children: React.ReactNode }) 
     <ErrorBoundary>
       <AuthProvider>
         <ActiveCaseProvider>
+          <GuestModeBanner />
+          <SystemTour />
           {children}
         </ActiveCaseProvider>
       </AuthProvider>
