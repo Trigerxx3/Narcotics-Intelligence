@@ -73,7 +73,7 @@ const TOUR_STEPS: TourStep[] = [
     routeLabel: 'Open Telegram Hub',
     icon: <Radio className="h-4 w-4 text-primary" />,
     points: [
-      'Query keywords or slang presets across public Telegram feeds.',
+      'Query keywords across public Telegram feeds.',
       'Inspect attached images and click any Telegram link to verify the live post.',
     ],
   },
@@ -162,13 +162,18 @@ export function SystemTour() {
     }
   }
 
+  const steps = isGuest ? TOUR_STEPS.filter((s) => s.id !== 'telegram-hub') : TOUR_STEPS
+  const safeIndex = Math.min(stepIndex, steps.length - 1)
+  const currentStep = steps[safeIndex]
+  const progressPercent = ((safeIndex + 1) / steps.length) * 100
+
   const handleClose = () => {
     markSeen()
     setOpen(false)
   }
 
   const handleNext = () => {
-    if (stepIndex < TOUR_STEPS.length - 1) {
+    if (safeIndex < steps.length - 1) {
       setStepIndex((prev) => prev + 1)
     } else {
       handleClose()
@@ -176,13 +181,10 @@ export function SystemTour() {
   }
 
   const handlePrev = () => {
-    if (stepIndex > 0) {
+    if (safeIndex > 0) {
       setStepIndex((prev) => prev - 1)
     }
   }
-
-  const currentStep = TOUR_STEPS[stepIndex]
-  const progressPercent = ((stepIndex + 1) / TOUR_STEPS.length) * 100
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) handleClose(); else setOpen(true) }}>
@@ -200,7 +202,7 @@ export function SystemTour() {
             <div className="flex items-center justify-between">
               <div className="inline-flex items-center gap-2 text-xs font-mono text-muted-foreground">
                 <span className="text-primary">
-                  {String(stepIndex + 1).padStart(2, '0')} / {String(TOUR_STEPS.length).padStart(2, '0')}
+                  {String(safeIndex + 1).padStart(2, '0')} / {String(steps.length).padStart(2, '0')}
                 </span>
                 <span>·</span>
                 <span>{currentStep.label}</span>
@@ -237,14 +239,14 @@ export function SystemTour() {
           {/* Step selector + direct jump */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1">
-              {TOUR_STEPS.map((s, idx) => (
+              {steps.map((s, idx) => (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => setStepIndex(idx)}
                   aria-label={`Step ${idx + 1}: ${s.title}`}
                   className={`h-1.5 rounded-full transition-all ${
-                    idx === stepIndex
+                    idx === safeIndex
                       ? 'w-5 bg-primary'
                       : 'w-1.5 bg-white/20 hover:bg-white/40'
                   }`}
@@ -295,7 +297,7 @@ export function SystemTour() {
                 onClick={handleNext}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium"
               >
-                {stepIndex === TOUR_STEPS.length - 1 ? (
+                {safeIndex === steps.length - 1 ? (
                   'Done'
                 ) : (
                   <>

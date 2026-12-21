@@ -234,9 +234,9 @@ export default function HomePage() {
               </div>
               <h3 className="text-xl font-semibold text-foreground">Explore Without Creating an Account</h3>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                Use Guest Mode to browse the Analyst Dashboard, test live NLP content scoring, and search public
-                Telegram feeds in read-only mode. Sign in with an Analyst or Admin account to manage cases, save
-                scraped evidence, and export PDF reports.
+                Use Guest Mode to browse the Analyst Dashboard, view cases and reports, and test live NLP content
+                scoring in read-only mode. Sign in with an Analyst or Admin account to manage cases, access the
+                Telegram Hub, and export PDF reports.
               </p>
             </div>
             <div className="flex flex-wrap gap-2 lg:max-w-sm lg:justify-end">

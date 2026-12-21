@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useRouter, usePathname } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
-import { Eye, LogIn, LayoutDashboard, Radio, Compass } from 'lucide-react'
+import { Eye, LogIn, LayoutDashboard, Compass } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 export function GuestModeBanner() {
@@ -48,17 +48,6 @@ export function GuestModeBanner() {
           >
             <LayoutDashboard className="h-3.5 w-3.5" />
             Dashboard
-          </Link>
-          <Link
-            href="/admin/scraping"
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
-              pathname?.startsWith('/admin/scraping')
-                ? 'bg-white/10 text-foreground font-medium'
-                : 'text-muted-foreground hover:bg-white/5 hover:text-foreground'
-            }`}
-          >
-            <Radio className="h-3.5 w-3.5" />
-            Telegram Hub
           </Link>
           <Button
             size="sm"

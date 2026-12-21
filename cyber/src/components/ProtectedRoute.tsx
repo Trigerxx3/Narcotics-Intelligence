@@ -17,10 +17,8 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
   const hasRoleAccess = () => {
     if (!requiredRole) return true
     if (isGuest) {
-      // Guests can view all Analyst pages and the Telegram Scraping Hub, but not Admin Overview/settings
-      if (requiredRole === 'Analyst') return true
-      if (pathname?.startsWith('/admin/scraping')) return true
-      return false
+      // Guests can only view Analyst pages (/dashboard/*), not Admin or Telegram Hub (/admin/*)
+      return requiredRole === 'Analyst'
     }
     const role = systemUser?.role
     return role === requiredRole || role === requiredRole.toUpperCase()

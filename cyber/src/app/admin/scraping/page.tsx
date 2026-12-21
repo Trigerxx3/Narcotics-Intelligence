@@ -572,25 +572,6 @@ export default function DataScraping() {
                 </Button>
               </div>
 
-              {/* Quick Keywords Chips */}
-              <div className="flex items-center gap-2 flex-wrap pt-2">
-                <span className="text-xs text-gray-400 flex items-center gap-1">
-                  <Sparkles className="h-3 w-3 text-cyan-400" /> Quick Slang Presets:
-                </span>
-                {[
-                  'cocaine', 'weed delivery', 'mdma crystal', 'xanax bars', 
-                  'cartel news', 'wickr seller', 'cryptocurrency escrow', 'pharmacy'
-                ].map((keyword) => (
-                  <button
-                    key={keyword}
-                    onClick={() => handleGlobalSearch(keyword)}
-                    className="text-xs px-2.5 py-1 rounded-full bg-white/5 hover:bg-cyan-500/20 text-gray-300 hover:text-cyan-300 border border-white/10 transition"
-                  >
-                    #{keyword}
-                  </button>
-                ))}
-              </div>
-
               {/* Threat Summary Banner if Results Found */}
               {globalResults && (
                 <div className="grid grid-cols-4 gap-4 mt-6 pt-4 border-t border-white/10">

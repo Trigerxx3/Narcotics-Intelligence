@@ -156,14 +156,12 @@ class Auth:
 GUEST_ALLOWED_POST_PATHS = {
     '/api/content-analysis/analyze',
     '/api/content-analysis/analyze-batch',
-    '/api/scraping/telegram/global-search',
-    '/api/scraping/telegram/inspect-media',
     '/api/osint/search',
     '/api/osint/investigate-user',
 }
 
 def _check_guest_readonly():
-    """Block mutating requests when authenticated as a read-only Guest viewer."""
+    """Block admin/scraping access and mutating requests when authenticated as a read-only Guest viewer."""
     try:
         claims = get_jwt() or {}
     except Exception:
@@ -172,6 +170,11 @@ def _check_guest_readonly():
     request.is_guest = is_guest
     if not is_guest:
         return None
+    if request.path.startswith('/api/scraping') or request.path.startswith('/api/admin'):
+        return jsonify({
+            'error': 'Guest mode cannot access Admin or Telegram Hub endpoints. Sign in with an account.',
+            'guest_restricted': True
+        }), 403
     if request.method in ('GET', 'HEAD', 'OPTIONS'):
         return None
     if request.method == 'POST' and request.path in GUEST_ALLOWED_POST_PATHS:
